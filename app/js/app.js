@@ -32,6 +32,7 @@ const ICON = {
   back: '<path d="M15 5l-7 7 7 7"/>',
   next: '<path d="M9 5l7 7-7 7"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  bin: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>',
 };
 const mark = diet => {
   const s = svg(`<rect x="2" y="2" width="20" height="20" rx="2" fill="none" stroke="currentColor" stroke-width="2"/>${diet === 'veg' ? '<circle cx="12" cy="12" r="5" fill="currentColor"/>' : diet === 'egg' ? '<ellipse cx="12" cy="12" rx="4.500" ry="6" fill="currentColor"/>' : '<path d="M12 6l6 11H6z" fill="currentColor"/>'}`, `mark ${diet}`);
@@ -152,18 +153,20 @@ function coursesSheet(d) {
 }
 function mealCard(w, d, slot, bad, past) {
   const m = w.plan[d][slot], label = SLOTS[slot], on = `${label}, ${DAYS[d]}`, off = isOff(w.courses[d], slot);
+  // One tap takes a dish out of this meal; Undo brings it back. A locked meal has to be unlocked first.
+  const remove = (it, name) => !past && !m.locked && iconBtn('close', `Remove ${name} from ${on}`, () => change(`${name} removed.`, () => m.items.splice(m.items.indexOf(it), 1)));
   return h('section', { class: 'meal' + (m.locked && !past ? ' locked' : ''), 'aria-label': on },
     h('header', { class: past ? 'plain' : null },
       h('h3', { class: 'grow' }, label),
       !past && iconBtn(m.locked ? 'lock' : 'unlock', m.locked ? `Unlock ${on}` : `Lock ${on}`, () => { m.locked = !m.locked; commit(); }, m.locked),
       !past && !m.locked && !off && iconBtn('shuffle', `Suggest another ${on}`, () => change(`${label} changed.`, () => { const w = week(); w.plan[d][slot] = planner().meal(w.plan, d, slot); })),
-      !past && !m.locked && m.items.length > 0 && iconBtn('close', `Clear ${on}`, () => change(`${label} cleared.`, () => { week().plan[d][slot] = { items: [], locked: false, gaps: [] }; }))),
+      !past && !m.locked && m.items.length > 0 && iconBtn('bin', `Clear ${on}`, () => change(`${label} cleared.`, () => { week().plan[d][slot] = { items: [], locked: false, gaps: [] }; }))),
     h('ul', {}, m.items.map(it => {
       const dish = byId.get(it.id), why = bad.find(v => v.slot === slot && v.id === it.id)?.why;
-      if (!dish) return h('li', {}, past ? h('p', { class: 'gap small soft' }, 'A dish you have since deleted.') : h('button', { type: 'button', class: 'dish', onclick: () => swapSheet(d, slot, it) }, h('span', { class: 'bad' }, 'Deleted dish. Tap to replace.')));
+      if (!dish) return h('li', {}, past ? h('p', { class: 'gap small soft' }, 'A dish you have since deleted.') : h('button', { type: 'button', class: 'dish', onclick: () => swapSheet(d, slot, it) }, h('span', { class: 'bad' }, 'Deleted dish. Tap to replace.')), remove(it, 'Deleted dish'));
       return h('li', {}, h('button', { type: 'button', class: 'dish', onclick: () => past ? dishSheet(dish) : swapSheet(d, slot, it) }, mark(dish.diet),
         h('span', { class: 'grow' }, h('span', { class: 'name' }, dish.name), h('span', { class: 'hi', lang: 'hi' }, dish.hi ?? ''), why && h('span', { class: 'bad small' }, ` ${dish.hi ? ' ' : ''}This dish ${why}`)),
-        h('span', { class: 'qty' }, qty(dish, it.n))));
+        h('span', { class: 'qty' }, qty(dish, it.n))), remove(it, dish.name));
     })),
     !m.items.length && (off || past) && h('p', { class: 'gap small soft' }, `${label} is not planned on ${DAYS[d]}.`),
     m.gaps?.length > 0 && h('p', { class: 'gap small soft' }, `No ${m.gaps.join(' or ')} fits your rules.`),
