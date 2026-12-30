@@ -83,8 +83,11 @@ export function tag(dish) {
   if (RANK[dish.diet] > RANK[diet]) diet = dish.diet;
   const allergens = Object.keys(ALLERGENS).filter(k => any(ALLERGENS[k][1]) || dish.contains?.includes(k));
   const kinds = kindsOf(dish);
-  return { ...dish, diet, allergens, kinds, types: [...dish.roles.filter(r => r !== 'snack'), ...kinds], jain: diet === 'veg' && !any(ROOTS) && !any(JAIN_ALSO), hay: norm(`${dish.name} ${dish.hi ?? ''} ${dish.alt ?? ''}`) + ',' + food };
+  return { ...dish, diet, allergens, kinds, types: [...dish.roles.filter(r => r !== 'snack'), ...kinds], jain: dish.jain !== false && diet === 'veg' && !any(ROOTS) && !any(JAIN_ALSO), hay: norm(`${dish.name} ${dish.hi ?? ''} ${dish.alt ?? ''}`) + ',' + food };
 }
+
+/** The ingredients that stop a dish from being Jain. */
+export const notJain = names => names.filter(name => !tag({ name: '', ingredients: [{ name }], roles: [] }).jain);
 
 /** Allergens a diet already rules out: a veg dish never has egg, fish or shellfish. */
 export const RULED_OUT = { veg: ['egg', 'fish', 'shellfish'], egg: ['fish', 'shellfish'], nonveg: [] };

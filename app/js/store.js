@@ -3,7 +3,7 @@ import { DEFAULT_RULES, CUISINES, ALLERGENS, DIETS } from './rules.js';
 import { usualCourses } from './planner.js';
 import { weekKey, prune } from './weeks.js';
 const KEY = 'thali-week-v1'; // kept from the first version, so nobody loses their data
-export const blank = () => ({ v: 2, rules: structuredClone(DEFAULT_RULES), courses: usualCourses(), weeks: {}, saved: [], mine: {}, hidden: [], extras: {} });
+export const blank = () => ({ v: 2, rules: structuredClone(DEFAULT_RULES), courses: usualCourses(), weeks: {}, saved: [], mine: {}, hidden: [], extras: {}, tags: [] });
 
 const seven = a => Array.isArray(a) && a.length === 7, isObject = o => !!o && typeof o === 'object' && !Array.isArray(o), text = (s, max = 200) => typeof s === 'string' && s.length <= max;
 const goodMeal = m => isObject(m) && Array.isArray(m.items) && m.items.every(i => isObject(i) && text(i.id) && i.n > 0 && i.n <= 100);
@@ -21,12 +21,12 @@ export function webLink(s) {
   const t = String(s ?? '').trim(); if (!t || t.length > 500) return '';
   try { const u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(t) ? t : `https://${t}`); return /^https?:$/.test(u.protocol) && u.hostname.includes('.') && !u.username ? u.href : ''; } catch { return ''; }
 }
-export const MAX_TAGS = 12, MAX_TAG = 24, MAX_STEPS = 6000;
-/** Tags as typed: trimmed, no doubles in another case, at most twelve. */
-export function cleanTags(list) {
+export const MAX_TAGS = 12, MAX_TAG = 24, MAX_STEPS = 6000, MAX_OWN = 60;
+/** Tags as typed: trimmed, no doubles in another case, at most twelve on one dish. */
+export function cleanTags(list, max = MAX_TAGS) {
   const seen = new Map();
   for (const x of Array.isArray(list) ? list : []) { const t = typeof x === 'string' ? x.trim().replace(/\s+/g, ' ').slice(0, MAX_TAG).trim() : ''; if (t && !seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t); }
-  return [...seen.values()].slice(0, MAX_TAGS);
+  return [...seen.values()].slice(0, max);
 }
 /** What the user added to a dish: { tags, steps, video }, or null if there is nothing. */
 export function cleanExtra(e) {
@@ -50,7 +50,7 @@ export function clean(s, now = new Date()) {
     regions = regions.flatMap(r => r === 'north' ? ['north', 'west'] : r === 'world' ? ['chinese', 'asian', 'italian', 'mexican', 'mideast', 'african', 'world'] : [r]);
   }
   return {
-    v: 2, courses, mine: Object.fromEntries(Object.entries(isObject(s.mine) ? s.mine : {}).filter(goodDish)), hidden: strings(s.hidden),
+    v: 2, courses, mine: Object.fromEntries(Object.entries(isObject(s.mine) ? s.mine : {}).filter(goodDish)), hidden: strings(s.hidden), tags: cleanTags(s.tags, MAX_OWN),
     extras: Object.fromEntries(Object.entries(isObject(s.extras) ? s.extras : {}).map(([id, e]) => [id, cleanExtra(e)]).filter(([id, e]) => e && text(id) && id !== '__proto__')),
     rules: { diet: Object.hasOwn(DIETS, s.rules?.diet) ? s.rules.diet : b.rules.diet, jain: s.rules?.jain === true, treats: s.rules?.treats === true, allergens: strings(s.rules?.allergens).filter(a => Object.hasOwn(ALLERGENS, a)), avoid: Array.isArray(s.rules?.avoid) ? s.rules.avoid.filter(x => text(x, 5000)) : [],
       vegDays: Array.isArray(s.rules?.vegDays) ? s.rules.vegDays.filter(d => Number.isInteger(d) && d >= 0 && d < 7) : [], regions: regions.filter(r => Object.hasOwn(CUISINES, r)) },

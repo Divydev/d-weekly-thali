@@ -1,7 +1,7 @@
-import { tag, whyNot, byHandOnly, search, mentions, ALLERGENS, DIETS, CUISINES, RULED_OUT, KINDS, norm, alsoIn } from './rules.js';
+import { tag, whyNot, byHandOnly, search, mentions, ALLERGENS, DIETS, CUISINES, RULED_OUT, KINDS, norm, alsoIn, notJain } from './rules.js';
 import { DAYS, SLOTS, COURSES, SMALL, BRUNCH, usualBrunch, slotsFor, isOff, dayTarget, makePlanner, totals, dayItems, violations, emptyWeek, toBrunch, fromBrunch } from './planner.js';
 import { BACK, AHEAD, weekKey, weekRange, weekName, dayDate, prune } from './weeks.js';
-import { load, save, backup, fromBackup, webLink, cleanTags, cleanExtra, stored, MAX_STEPS } from './store.js';
+import { load, save, backup, fromBackup, webLink, cleanTags, cleanExtra, stored, MAX_STEPS, MAX_TAG, MAX_TAGS, MAX_OWN } from './store.js';
 
 const $ = s => document.querySelector(s);
 const main = $('#main'), sheet = $('#sheet'), toastEl = $('#toast');
@@ -286,7 +286,7 @@ const slotRoles = slot => ({ brunch: ['breakfast', 'staple', 'onepot', 'protein'
 /** A long list of dishes, one page at a time. */
 const PAGE = 60;
 function dishList(found, row) {
-  const ul = h('ul', { class: 'list' }), more = h('button', { type: 'button', class: 'btn', style: 'margin-top:12px', onclick: () => { const at = ul.children.length; show(); ul.children[at]?.querySelector('button').focus(); } });
+  const ul = h('ul', { class: 'list' }), more = h('button', { type: 'button', class: 'btn', style: 'margin-top:12px', onclick: () => { const at = ul.children.length; show(); ul.children[at]?.querySelector('button, input').focus(); } });
   const show = () => {
     ul.append(...found.slice(ul.children.length, ul.children.length + PAGE).map(row));
     const left = found.length - ul.children.length;
@@ -332,7 +332,27 @@ function pickSheet(d, slot) {
 }
 const select = (id, label, all, options, onpick) => h('div', {}, h('label', { for: id }, label), h('select', { id, onchange: e => onpick(e.target.value) }, h('option', { value: '' }, all), Object.entries(options).map(([k, l]) => h('option', { value: k }, l))));
 /** Every tag in use, in order. */
-const allTags = () => [...new Set(Object.values(state.extras).flatMap(e => e.tags))].sort(byName.compare);
+/** Every tag: those made on the Tags screen, which may have no dish yet, and those on a dish. */
+const allTags = () => cleanTags([...state.tags, ...Object.values(state.extras).flatMap(e => e.tags)], Infinity).sort(byName.compare);
+/** Tick boxes for the tags in use and a box for new ones, for any form about one dish. */
+const tagFields = chosen => group('Tags (optional)', allTags().length > 0 && checks('tags', tagOptions(), chosen), h('div', { style: 'margin-top:8px' }, h('label', { for: 'x-new' }, 'New tags, separated by commas'), h('input', { id: 'x-new', name: 'new', autocomplete: 'off', maxlength: 200, placeholder: 'kids like it, quick, tiffin' })));
+/** The tags chosen in such a form, or null if there are too many. A new tag that only differs in capitals from one in use becomes that one. */
+function readTags(f) {
+  const used = allTags(), all = [...f.getAll('tags'), ...splitList(f.get('new'))];
+  return new Set(all.map(t => t.toLowerCase())).size > MAX_TAGS ? null : cleanTags(all.map(t => used.find(u => u.toLowerCase() === t.toLowerCase()) ?? t));
+}
+const NO_EXTRA = { tags: [], steps: '', video: '' };
+/** The user's own recipe and link, the same in the dish form and in "Add my recipe". */
+const recipeFields = e => [
+  h('div', {}, h('label', { for: 'x-steps' }, 'My recipe (optional)'), h('textarea', { id: 'x-steps', name: 'steps', rows: 6, maxlength: MAX_STEPS, placeholder: 'One step on each line' }, e.steps)),
+  h('div', {}, h('label', { for: 'x-video' }, 'Link to a video or recipe (optional)'), h('input', { id: 'x-video', name: 'video', type: 'url', inputmode: 'url', autocomplete: 'off', maxlength: 500, placeholder: 'https://', value: e.video }))];
+/** Tags, recipe and link from such a form: { extra } or { wrong: what to tell the user }. */
+function readExtra(f) {
+  const typed = f.get('video').trim(), video = webLink(typed), tags = readTags(f);
+  if (typed && !video) return { wrong: 'This link does not look right. It should start with https://' };
+  return tags ? { extra: { tags, video, steps: f.get('steps') } } : { wrong: `A dish can have up to ${MAX_TAGS} tags.` };
+}
+const setExtra = (id, part) => { const next = cleanExtra({ ...NO_EXTRA, ...state.extras[id], ...part }); if (next) state.extras[id] = next; else delete state.extras[id]; };
 const tagOptions = () => Object.fromEntries(allTags().map(t => [t, t]));
 
 const checks = (name, options, chosen, type = 'checkbox') => h('div', { class: 'checks' }, Object.entries(options).map(([k, label]) => {
@@ -407,8 +427,8 @@ function foodsScreen() {
   if (!allTags().includes(ui.tag)) ui.tag = ''; // the last dish with this tag may have lost it
   foodList = h('div', {});
   drawFoods();
-  return [h('div', { class: 'row', style: 'align-items:end' }, h('div', { class: 'grow' }, h('label', { for: 'q' }, 'Search by dish or ingredient'), h('input', { id: 'q', type: 'search', autocomplete: 'off', value: ui.q, oninput: e => { ui.q = e.target.value; drawFoods(); } })),
-    h('button', { type: 'button', class: 'btn main', onclick: () => editSheet() }, 'Add dish')),
+  return [h('div', { class: 'row', style: 'align-items:end' }, h('div', { class: 'grow' }, h('label', { for: 'q' }, 'Search'), h('input', { id: 'q', type: 'search', placeholder: 'Dish or ingredient', autocomplete: 'off', value: ui.q, oninput: e => { ui.q = e.target.value; drawFoods(); } })),
+    btn('Tags', tagsSheet), btn('Add dish', () => editSheet(), 'main')),
     h('div', { class: 'filters' }, sel('diet', 'Diet', 'All', { ...DIETS, jain: 'Jain' }), sel('role', 'Type', 'All', ROLES), sel('region', 'Cuisine', 'All', { ...cuisines(1), mine: 'My dishes' }), allTags().length > 0 && sel('tag', 'Tag', 'All', tagOptions())), foodList];
 }
 function drawFoods() {
@@ -466,25 +486,54 @@ function recipePart(d) {
     h('button', { type: 'button', class: 'btn', style: 'margin-top:8px', onclick: () => extraSheet(d) }, e.steps || e.video || e.tags.length ? 'Change my recipe, link and tags' : 'Add my recipe, link or tags'));
 }
 function extraSheet(d) {
-  const e = state.extras[d.id] ?? { tags: [], steps: '', video: '' }, err = h('p', { class: 'small bad', role: 'alert' }), used = allTags();
+  const e = state.extras[d.id] ?? { tags: [], steps: '', video: '' }, err = h('p', { class: 'small bad', role: 'alert' });
   const form = h('form', { class: 'sheet-body', style: 'padding:0', novalidate: true, onsubmit: ev => {
     ev.preventDefault();
-    const f = new FormData(form), typed = f.get('video').trim(), video = webLink(typed), all = [...f.getAll('tags'), ...splitList(f.get('new'))];
-    // A new tag that only differs in capitals from one in use becomes that one.
-    const tags = cleanTags(all.map(t => used.find(u => u.toLowerCase() === t.toLowerCase()) ?? t));
-    if (typed && !video) { err.textContent = 'This link does not look right. It should start with https://'; return; }
-    if (new Set(all.map(t => t.toLowerCase())).size > 12) { err.textContent = 'A dish can have up to 12 tags.'; return; }
-    change(`${d.name} saved.`, () => { const next = cleanExtra({ tags, video, steps: f.get('steps') }); if (next) state.extras[d.id] = next; else delete state.extras[d.id]; });
+    const { extra, wrong } = readExtra(new FormData(form));
+    if (wrong) { err.textContent = wrong; return; }
+    change(`${d.name} saved.`, () => setExtra(d.id, extra));
     sheet.close();
   } },
-    group('Tags', used.length > 0 && checks('tags', tagOptions(), e.tags), h('div', { style: 'margin-top:8px' }, h('label', { for: 'x-new' }, 'New tags, separated by commas'), h('input', { id: 'x-new', name: 'new', autocomplete: 'off', maxlength: 200, placeholder: 'kids like it, quick, tiffin' }))),
-    h('div', {}, h('label', { for: 'x-video' }, 'Link to a video or recipe'), h('input', { id: 'x-video', name: 'video', type: 'url', inputmode: 'url', autocomplete: 'off', maxlength: 500, placeholder: 'https://', value: e.video })),
-    h('div', {}, h('label', { for: 'x-steps' }, 'My recipe'), h('textarea', { id: 'x-steps', name: 'steps', rows: 8, maxlength: MAX_STEPS }, e.steps)),
+    tagFields(e.tags), ...recipeFields(e),
     err, h('button', { class: 'btn main' }, 'Save'));
   openSheet(d.name, form);
 }
+/** All tags, and a box to make a new one. */
+function tagsSheet() {
+  const err = h('p', { class: 'small bad', role: 'alert' }), count = t => dishes.filter(d => d.tags.includes(t)).length;
+  const form = h('form', { novalidate: true, onsubmit: ev => {
+    ev.preventDefault();
+    const [name] = cleanTags([form.elements.tag.value]), had = name && allTags().find(t => t.toLowerCase() === name.toLowerCase());
+    if (!name) { err.textContent = 'Type a name for the tag.'; return; }
+    if (!had && state.tags.length >= MAX_OWN) { err.textContent = `You can make up to ${MAX_OWN} tags.`; return; }
+    if (!had) change(`Tag ${name} created.`, () => { state.tags.push(name); });
+    tagSheet(had ?? name);
+  } }, h('label', { for: 't-new' }, 'New tag'), h('div', { class: 'row' }, h('input', { id: 't-new', name: 'tag', class: 'grow', autocomplete: 'off', maxlength: MAX_TAG, placeholder: 'tiffin' }), h('button', { class: 'btn main' }, 'Create tag')), err);
+  openSheet('Tags', [h('p', { class: 'small soft' }, 'Use tags to group dishes of any type your own way, then filter by them.'), form,
+    allTags().length ? h('ul', { class: 'list' }, allTags().map(t => h('li', {}, h('button', { type: 'button', class: 'dish', onclick: () => tagSheet(t) }, h('span', { class: 'grow name' }, t), h('span', { class: 'qty' }, count(t) === 1 ? '1 dish' : `${count(t)} dishes`)))))
+      : h('p', { class: 'soft' }, 'No tags yet.')]);
+}
+/** One tag: tick the dishes that have it, from any type. */
+function tagSheet(t) {
+  const on = new Set(dishes.filter(d => d.tags.includes(t)).map(d => d.id)), had = new Set(on), pick = { q: '', role: on.size ? 'on' : '' };
+  const list = h('div', {}), err = h('p', { class: 'small bad', role: 'alert' });
+  const draw = () => {
+    const found = dishes.filter(d => search(d, pick.q) && (!pick.role || (pick.role === 'on' ? had.has(d.id) || on.has(d.id) : d.types.includes(pick.role))));
+    list.replaceChildren(...(found.length ? dishList(found, d => { const box = h('input', { type: 'checkbox', onchange: () => { box.checked ? on.add(d.id) : on.delete(d.id); err.textContent = ''; } }); box.checked = on.has(d.id); return h('li', {}, h('label', { class: 'dish' }, box, mark(d.diet), h('span', { class: 'grow name' }, d.name))); })
+      : [h('p', { class: 'soft' }, 'No dish matches.')]));
+  };
+  const role = h('select', { id: 't-role', onchange: e => { pick.role = e.target.value; draw(); } }, Object.entries({ '': 'All types', ...(had.size ? { on: 'Dishes with this tag' } : {}), ...ROLES }).map(([k, l]) => { const o = h('option', { value: k }, l); o.selected = k === pick.role; return o; }));
+  openSheet(`Tag: ${t}`, [h('div', {}, h('label', { for: 't-q' }, 'Find dishes to tag'), h('input', { id: 't-q', type: 'search', autocomplete: 'off', oninput: e => { pick.q = e.target.value; if (pick.role === 'on') { pick.role = role.value = ''; } draw(); } })),
+    h('div', {}, h('label', { for: 't-role' }, 'Type'), role), list, err,
+    h('div', { class: 'row tag-save' }, btn('Save', () => {
+      const full = [...on].find(id => !had.has(id) && (state.extras[id]?.tags.length ?? 0) >= MAX_TAGS);
+      if (full) { err.textContent = `${byId.get(full).name} already has ${MAX_TAGS} tags.`; err.scrollIntoView({ block: 'nearest' }); return; }
+      sheet.close(); change(`Tag ${t} saved.`, () => { for (const d of dishes) if (on.has(d.id) !== had.has(d.id)) setExtra(d.id, { tags: on.has(d.id) ? [...d.tags, t] : d.tags.filter(x => x !== t) }); if (!state.tags.includes(t) && !on.size) state.tags.push(t); });
+    }, 'main'), btn('Delete tag', () => { sheet.close(); change(`Tag ${t} deleted.`, () => { state.tags = state.tags.filter(x => x !== t); for (const d of dishes) if (d.tags.includes(t)) setExtra(d.id, { tags: d.tags.filter(x => x !== t) }); }); }, 'danger'))]);
+  draw();
+}
 function editSheet(d) {
-  const err = h('p', { class: 'bad', role: 'alert' }), v = d ?? { name: '', hi: '', roles: [], ingredients: [], n: 1, unit: 'bowl', diet: 'veg', allergens: [] };
+  const err = h('p', { class: 'bad', role: 'alert' }), v = d ?? { name: '', hi: '', roles: [], ingredients: [], n: 1, unit: 'bowl', diet: 'veg', jain: state.rules.jain, allergens: [], tags: [] };
   const number = (name, label) => h('div', {}, h('label', { for: 'e-' + name }, label), h('input', { id: 'e-' + name, name, type: 'number', inputmode: 'decimal', min: 0, max: 5000, step: 'any', value: v[name] ?? '' }));
   const form = h('form', { class: 'sheet-body', style: 'padding:0', novalidate: true, onsubmit: e => {
     e.preventDefault();
@@ -495,15 +544,18 @@ function editSheet(d) {
     else if (dishes.some(x => x.id !== d?.id && x.name.toLowerCase() === name.toLowerCase())) err.textContent = `You already have a dish called ${name}.`;
     else if (!roles.length) err.textContent = 'Choose at least one meal type.';
     else if (!splitList(f.get('ingredients')).length) err.textContent = 'List the ingredients, so diet and allergy rules can work.';
+    else if (f.get('diet') === 'jain' && notJain([...splitList(f.get('ingredients')), name]).length) err.textContent = `This is not Jain, because of ${notJain([...splitList(f.get('ingredients')), name]).join(', ')}. Change it, or choose another diet.`;
+    else if (f.get('diet') === 'jain' && f.getAll('contains').some(a => RULED_OUT.veg.includes(a))) err.textContent = 'A Jain dish cannot contain egg, fish or shellfish.';
+    else if (readExtra(f).wrong) err.textContent = readExtra(f).wrong;
     else if (!(n > 0 && n <= 20)) err.textContent = 'One helping must be more than 0 and at most 20.';
     else if (badNumber) err.textContent = 'Nutrition must be numbers from 0 to 5,000, or left empty.';
     else {
       const id = d?.id ?? 'my-' + Date.now().toString(36);
       const kept = Object.fromEntries((d?.ingredients ?? []).map(i => [i.name, i]));
-      const dish = { id, custom: true, name, hi: f.get('hi').trim(), alt: d?.alt ?? '', region: f.get('region'), roles, n, unit: f.get('unit').trim() || 'serving', kinds, diet: f.get('diet'), contains: f.getAll('contains'), ingredients: splitList(f.get('ingredients')).map(x => kept[x] ?? { name: x }), ...numbers };
+      const dish = { id, custom: true, name, hi: f.get('hi').trim(), alt: d?.alt ?? '', region: f.get('region'), roles, n, unit: f.get('unit').trim() || 'serving', kinds, diet: f.get('diet') === 'jain' ? 'veg' : f.get('diet'), jain: f.get('diet') === 'jain', contains: f.getAll('contains'), ingredients: splitList(f.get('ingredients')).map(x => kept[x] ?? { name: x }), ...numbers };
       if (d) for (const k of ['kind', 'goes', 'with', 'code', 'makes', 'alone', 'treat', 'fried']) if (d[k] !== undefined) dish[k] = d[k];
       if (roles.includes('staple') && !dish.kind) dish.kind = mentions(tag(dish), 'rice') ? 'rice' : 'roti';
-      sheet.close(); change(`${name} saved.`, () => { state.mine[id] = dish; });
+      sheet.close(); const { extra } = readExtra(f); change(`${name} saved.`, () => { state.mine[id] = dish; setExtra(id, extra); });
       const got = byId.get(id).diet;
       if (got !== dish.diet) toast(`${name} saved as ${DIETS[got].toLowerCase()}, because of its ingredients.`);
       return;
@@ -513,9 +565,10 @@ function editSheet(d) {
     h('div', {}, h('label', { for: 'e-name' }, 'Name'), h('input', { id: 'e-name', name: 'name', maxlength: 60, autocomplete: 'off', value: v.name })),
     h('div', {}, h('label', { for: 'e-hi' }, 'Hindi name (optional)'), h('input', { id: 'e-hi', name: 'hi', lang: 'hi', maxlength: 60, autocomplete: 'off', value: v.hi ?? '' })),
     h('div', {}, h('label', { for: 'e-ing' }, 'Ingredients, separated by commas'), h('textarea', { id: 'e-ing', name: 'ingredients', maxlength: 1500, placeholder: 'moong dal, onion, tomato, ghee' }, v.ingredients.map(i => i.name).join(', '))),
-    group('Diet', checks('diet', DIETS, [v.diet], 'radio')),
+    group('Diet', checks('diet', { ...DIETS, jain: 'Jain' }, [v.jain ? 'jain' : v.diet], 'radio'), h('p', { class: 'small soft', style: 'margin-top:4px' }, 'Jain means veg with no onion, garlic, potato or other roots, mushroom or honey.')),
     h('div', {}, h('label', { for: 'e-region' }, 'Cuisine'), h('select', { id: 'e-region', name: 'region' }, Object.entries({ mine: 'Any cuisine (always planned)', ...cuisines(0) }).map(([k, l]) => { const o = h('option', { value: k }, l); o.selected = k === (CUISINES[d?.region] ? d.region : 'mine'); return o; }))),
     group('Used as', checks('roles', ROLES, v.types ?? v.roles)),
+    tagFields(v.tags), ...recipeFields(state.extras[d?.id] ?? NO_EXTRA),
     group('Also contains (common ones are found from the ingredients)', checks('contains', Object.fromEntries(Object.entries(ALLERGENS).map(([k, a]) => [k, a[0]])), d?.contains ?? [])),
     h('div', { class: 'nums' }, number('n', 'One helping'), h('div', {}, h('label', { for: 'e-unit' }, 'Unit'), h('input', { id: 'e-unit', name: 'unit', maxlength: 20, value: v.unit }))),
     group('Nutrition per unit (optional)', h('div', { class: 'nums' }, number('kcal', 'Calories'), number('protein', 'Protein, g'), number('iron', 'Iron, mg'), number('fibre', 'Fibre, g'))),
@@ -553,6 +606,21 @@ function aboutSheet() {
   ].filter(Boolean));
 }
 
+// ---- home screen ----
+let installer = null; // Chrome's own install question, kept until the user asks for it
+const canInstall = () => !globalThis.THALI_DATA && !matchMedia('(display-mode: standalone)').matches && !navigator.standalone;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e; });
+addEventListener('appinstalled', () => { installer = null; if (sheet.open) sheet.close(); toast('Added. Look for Weekly Thali on your home screen.'); });
+function installSheet() {
+  const way = (name, ...steps) => h('div', {}, h('h3', {}, name), h('ol', { style: 'margin:8px 0;padding-left:24px' }, steps.map(s => h('li', { style: 'padding:4px 0' }, s))));
+  openSheet('Add to home screen', installer ? [
+    h('p', {}, 'Opens like an app, and works without internet.'), btn('Install', async () => { const ask = installer; installer = null; sheet.close(); await ask.prompt(); }, 'main')]
+    : [way('Android, in Chrome', 'Tap the three-dot menu.', 'Tap Add to home screen or Install app. The name differs between phones.'),
+      way('iPhone, in Safari', 'Tap Share. It may be inside the three-dot button.', 'Scroll down and tap Add to Home Screen.'),
+      way('Computer, in Chrome', 'Click the install icon at the right end of the address bar.'),
+      h('p', { class: 'small soft' }, 'If you opened the link inside a chat app, open it in Chrome or Safari first. If the option is missing, the planner may already be installed.')]);
+}
+
 // ---- start ----
 /** Drawing replaces every button, so put the keyboard back on the same one, or on the one now in its place. */
 function keepFocus(draw) {
@@ -567,7 +635,7 @@ function draw() {
   state.weeks = prune(state.weeks);
   document.querySelectorAll('[data-tab]').forEach(b => b.dataset.tab === ui.tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   main.classList.toggle('wide', ui.tab === 'week');
-  main.replaceChildren(...(ui.tab === 'week' ? weekScreen() : foodsScreen()).filter(Boolean), h('p', { style: 'margin-top:16px' }, h('button', { type: 'button', class: 'link', onclick: aboutSheet }, 'About and backup')));
+  main.replaceChildren(...(ui.tab === 'week' ? weekScreen() : foodsScreen()).filter(Boolean), h('p', { style: 'margin-top:16px' }, h('button', { type: 'button', class: 'link', onclick: aboutSheet }, 'About and backup'), canInstall() && h('button', { type: 'button', class: 'link', onclick: installSheet }, 'Add to home screen')));
 }
 document.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => { ui.tab = b.dataset.tab; render(); scrollTo(0, 0); }));
 try {
